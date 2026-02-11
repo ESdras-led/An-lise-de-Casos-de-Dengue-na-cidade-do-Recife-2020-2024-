@@ -1,0 +1,133 @@
+url_csv2024 = "/content/dengue-2024.csv"
+url_csv2023 = "/content/dengue-2023.csv"
+url_csv2022 = "/content/dengue-2022.csv"
+url_csv2021 = "/content/dengue-2021.csv"
+url_csv2020 = "/content/dengue-2020.csv"
+# Inicializa a sessão Spark
+spark = SparkSession.builder.getOrCreate()
+
+print("Iniciando a leitura direta do arquivo CSV da URL...")
+
+# Load Inicial (L): Ler o CSV diretamente da URL para um DataFrame Spark
+# Esta operação é distribuída e não baixa o arquivo inteiro para um único disco.
+
+dengue_2024_bruto = spark.read.csv(url_csv2024, header=True, inferSchema=True,sep=';')
+dengue_2023_bruto = spark.read.csv(url_csv2023, header=True, inferSchema=True,sep=',') # Changed separator to comma
+dengue_2022_bruto = spark.read.csv(url_csv2022, header=True, inferSchema=True,sep=';')
+dengue_2021_bruto = spark.read.csv(url_csv2021, header=True, inferSchema=True,sep=';')
+dengue_2020_bruto = spark.read.csv(url_csv2020, header=True, inferSchema=True,sep=';')
+print("\n--- Estrutura Inicial (Schema) ---")
+dengue_2024_bruto.printSchema()
+dengue_2023_bruto.printSchema()
+dengue_2022_bruto.printSchema() # Added this line to print schema for 2022
+dengue_2021_bruto.printSchema() # Added this line to print schema for 2021
+dengue_2020_bruto.printSchema() # Added this line to print schema for 2020
+print(f"Número de linhas: {dengue_2024_bruto.count()} | Número de colunas: {len(dengue_2024_bruto.columns)}")
+
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+# Contar o número de colunas
+num_colunas1 = len(dengue_2024_bruto.columns)
+num_colunas2 = len(dengue_2023_bruto.columns)
+num_colunas3 = len(dengue_2022_bruto.columns)
+num_colunas4 = len(dengue_2021_bruto.columns)
+num_colunas5 = len(dengue_2020_bruto.columns)
+
+# Exibir o resultado
+print(f"O número de colunas no DataFrame de 2024 é: {num_colunas1}")
+print(f"O número de colunas no DataFrame de 2023 é: {num_colunas2}")
+print(f"O número de colunas no DataFrame de 2022 é: {num_colunas3}")
+print(f"O número de colunas no DataFrame de 2021 é: {num_colunas4}")
+print(f"O número de colunas no DataFrame de 2021 é: {num_colunas5}")
+
+
+dengue_2024_bruto.printSchema()
+dengue_2023_bruto.printSchema()
+dengue_2022_bruto.printSchema()
+dengue_2021_bruto.printSchema()
+dengue_2020_bruto.printSchema()
+
+# Criar uma TempView para o DataFrame
+dengue_2024_bruto.createOrReplaceTempView("dengue_2024_view")
+dengue_2023_bruto.createOrReplaceTempView("dengue_2023_view")
+dengue_2022_bruto.createOrReplaceTempView("dengue_2022_view")
+dengue_2021_bruto.createOrReplaceTempView("dengue_2021_view")
+dengue_2020_bruto.createOrReplaceTempView("dengue_2020_view")
+
+# Executar uma consulta SQL usando spark.sql()
+print("\n--- Resultado da consulta SQL para dengue_2024_view ---")
+spark.sql("SELECT count(*) FROM dengue_2024_view").show()
+spark.sql("SELECT nm_bairro, count(*) FROM dengue_2024_view GROUP BY nm_bairro ORDER BY count(*) DESC LIMIT 10").show()
+
+print("\n--- Resultado da consulta SQL para dengue_2023_view ---")
+spark.sql("SELECT count(*) FROM dengue_2023_view").show()
+spark.sql("SELECT nm_bairro, count(*) FROM dengue_2023_view GROUP BY nm_bairro ORDER BY count(*) DESC LIMIT 10").show()
+
+
+print("\n--- Resultado da consulta SQL para dengue_2022_view ---")
+spark.sql("SELECT count(*) FROM dengue_2022_view").show()
+spark.sql("SELECT nm_bairro, count(*) FROM dengue_2022_view GROUP BY nm_bairro ORDER BY count(*) DESC LIMIT 10").show()
+
+print("\n--- Resultado da consulta SQL para dengue_2021_view ---")
+spark.sql("SELECT count(*) FROM dengue_2021_view").show()
+spark.sql("SELECT nm_bairro, count(*) FROM dengue_2021_view GROUP BY nm_bairro ORDER BY count(*) DESC LIMIT 10").show()
+
+print("\n--- Resultado da consulta SQL para dengue_2020_view ---")
+spark.sql("SELECT count(*) FROM dengue_2020_view").show()
+spark.sql("SELECT no_bairro_residencia, count(*) FROM dengue_2020_view GROUP BY no_bairro_residencia ORDER BY count(*) DESC LIMIT 10").show()
+
+from pyspark.sql.functions import col
+
+def select_neighborhood_column(df):
+    """
+    Identifies the neighborhood column in a Spark DataFrame and standardizes its name.
+
+    Args:
+        df: A Spark DataFrame.
+
+    Returns:
+        A Spark DataFrame with a single column named 'bairro' if a neighborhood
+        column is found, otherwise None.
+    """
+    neighborhood_cols = ['nm_bairro', 'no_bairro_residencia']
+    bairro_col = None
+    for col_name in df.columns:
+        if col_name.lower() in neighborhood_cols:
+            bairro_col = col_name
+            break
+
+    if bairro_col:
+        return df.select(col(bairro_col).alias("bairro"))
+    else:
+        print(f"Warning: Neighborhood column not found in DataFrame with columns: {df.columns}")
+        return None
+
+# Apply the function to each DataFrame
+dengue_2024_bairro = select_neighborhood_column(dengue_2024_bruto)
+dengue_2023_bairro = select_neighborhood_column(dengue_2023_bruto)
+dengue_2022_bairro = select_neighborhood_column(dengue_2022_bruto)
+dengue_2021_bairro = select_neighborhood_column(dengue_2021_bruto)
+dengue_2020_bairro = select_neighborhood_column(dengue_2020_bruto)
+
+# Display the first few rows of each resulting DataFrame (if not None)
+if dengue_2024_bairro:
+    print("\n--- Dengue 2024 Bairro ---")
+    dengue_2024_bairro.show(5)
+
+if dengue_2023_bairro:
+    print("\n--- Dengue 2023 Bairro ---")
+    dengue_2023_bairro.show(5)
+
+if dengue_2022_bairro:
+    print("\n--- Dengue 2022 Bairro ---")
+    dengue_2022_bairro.show(5)
+
+if dengue_2021_bairro:
+    print("\n--- Dengue 2021 Bairro ---")
+    dengue_2021_bairro.show(5)
+
+if dengue_2020_bairro:
+    print("\n--- Dengue 2020 Bairro ---")
+    dengue_2020_bairro.show(5)
