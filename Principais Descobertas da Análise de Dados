@@ -1,0 +1,96 @@
+import plotly.express as px
+from pyspark.sql.functions import col, lit
+
+# 1. Identify the top 5 bairros from the combined data
+top_5_bairros_list = [row.bairro for row in dengue_casos_por_bairro_ordenado.limit(5).collect()]
+
+# 2. Function to get 'nu_ano' and 'bairro' from each raw DataFrame
+def get_year_and_bairro_df(df, year_col_name, bairro_col_name, year_value=None):
+    df_with_year = df.withColumnRenamed(year_col_name, "nu_ano")
+    df_with_bairro = df_with_year.withColumnRenamed(bairro_col_name, "bairro")
+
+    if year_value: # If year_value is provided (for 2020, 2021, 2022, 2023, 2024),
+                    # use it to explicitly set the year. Otherwise use the column itself.
+        return df_with_bairro.select("nu_ano", "bairro").filter(col("bairro").isin(top_5_bairros_list))
+    else:
+        return df_with_bairro.select("nu_ano", "bairro").filter(col("bairro").isin(top_5_bairros_list))
+
+# 3. Apply to each DataFrame and filter for top 5 bairros
+dengue_2024_selected = get_year_and_bairro_df(dengue_2024_bruto, "nu_ano", "nm_bairro")
+dengue_2023_selected = get_year_and_bairro_df(dengue_2023_bruto, "nu_ano", "nm_bairro")
+dengue_2022_selected = get_year_and_bairro_df(dengue_2022_bruto, "NU_ANO", "NM_BAIRRO")
+dengue_2021_selected = get_year_and_bairro_df(dengue_2021_bruto, "NU_ANO", "NM_BAIRRO")
+dengue_2020_selected = get_year_and_bairro_df(dengue_2020_bruto, "notificacao_ano", "no_bairro_residencia")
+
+# Combine all selected DataFrames
+dengue_top_5_combined = dengue_2024_selected.unionByName(dengue_2023_selected) \
+    .unionByName(dengue_2022_selected) \
+    .unionByName(dengue_2021_selected) \
+    .unionByName(dengue_2020_selected)
+
+# 4. Group by year and bairro and count cases
+dengue_top_5_bairros_agg = dengue_top_5_combined.groupBy("nu_ano", "bairro").count().orderBy("nu_ano", col("count").desc())
+
+# 5. Convert to Pandas for Plotly
+dengue_top_5_bairros = dengue_top_5_bairros_agg.toPandas()
+
+fig = px.line(dengue_top_5_bairros,
+             x='nu_ano',
+             y='count',
+             color='bairro',
+             title='Evolução dos Casos de Dengue nos Top 5 Bairros ao Longo do Tempo (2020, 2021, 2022, 2024)',
+             labels={'nu_ano': 'Ano', 'count': 'Número de Casos', 'bairro': 'Bairro'})
+
+fig.show()
+
+
+import pandas as pd
+
+# Approximate coordinates for the top 5 neighborhoods in Recife
+geodata_recife_bairros = pd.DataFrame({
+    'bairro': ['IBURA', 'BOA VIAGEM', 'VARZEA', 'IMBIRIBEIRA', 'COHAB'],
+    'latitude': [-8.1065, -8.1287, -8.0469, -8.1054, -8.1050],
+    'longitude': [-34.9270, -34.9079, -34.9602, -34.9200, -34.9390]
+})
+
+print("DataFrame de geolocalização dos bairros criado:")
+display(geodata_recife_bairros)
+
+
+import plotly.express as px
+
+fig = px.scatter_mapbox(dengue_com_geo_limpo_pandas,
+                        lat="latitude",
+                        lon="longitude",
+                        color="nu_ano",
+                        size="count",
+                        hover_name="bairro",
+                        hover_data={'count':True, 'nu_ano':True, 'latitude':False, 'longitude':False},
+                        color_continuous_scale=px.colors.cyclical.IceFire,
+                        size_max=30,
+                        zoom=10,
+                        mapbox_style="open-street-map",
+                        title='Casos de Dengue por Bairro em Recife (2020-2024)')
+
+fig.update_layout(mapbox_bounds={'west': -35.05, 'east': -34.80, 'south': -8.20, 'north': -7.90})
+fig.show()
+
+dengue_com_geo = pd.merge(dengue_cases_by_bairro_year_pandas, geodata_recife_bairros, on='bairro', how='left')
+dengue_com_geo_limpo_pandas = dengue_com_geo.dropna(subset=['latitude', 'longitude'])
+
+print("DataFrame combinado com dados geográficos (cabeçalho):")
+display(dengue_com_geo_limpo_pandas.head())
+
+
+# Group by year and bairro and count cases, then convert to Pandas
+dengue_cases_by_bairro_year_pandas = dengue_top_5_combined.groupBy("nu_ano", "bairro").count().toPandas()
+
+print("DataFrame 'dengue_cases_by_bairro_year_pandas' criado e pronto para uso:")
+display(dengue_cases_by_bairro_year_pandas.head())
+
+
+dengue_com_geo = pd.merge(dengue_cases_by_bairro_year_pandas, geodata_recife_bairros, on='bairro', how='left')
+dengue_com_geo_limpo_pandas = dengue_com_geo.dropna(subset=['latitude', 'longitude'])
+
+print("DataFrame combinado com dados geográficos (cabeçalho):")
+display(dengue_com_geo_limpo_pandas.head())
