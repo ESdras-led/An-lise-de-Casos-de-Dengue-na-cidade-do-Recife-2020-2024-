@@ -1,0 +1,320 @@
+# Combinar todos os DataFrames de bairro em um único DataFrame
+dengue_bairro_combinado = dengue_2024_bairro.union(dengue_2023_bairro).union(dengue_2022_bairro).union(dengue_2021_bairro).union(dengue_2020_bairro)
+
+print("--- Esquema do DataFrame Combinado de Bairros ---")
+dengue_bairro_combinado.printSchema()
+print("--- Amostra do DataFrame Combinado de Bairros ---")
+dengue_bairro_combinado.show(5)
+
+
+# Agrupar por bairro e contar o número de casos
+dengue_casos_por_bairro = dengue_bairro_combinado.groupBy("bairro").count()
+
+# Classificar os bairros com base na contagem de casos em ordem decrescente
+dengue_casos_por_bairro_ordenado = dengue_casos_por_bairro.orderBy(col("count").desc())
+
+# Exibir os 10 bairros com o maior número de casos de dengue
+print("\n--- Top 10 Bairros com Maior Número de Casos de Dengue (Combinado) ---")
+dengue_casos_por_bairro_ordenado.show(10)
+
+# Convert the Spark DataFrame to a pandas DataFrame
+dengue_casos_por_bairro_pandas = dengue_casos_por_bairro_ordenado.limit(10).toPandas()
+
+# Import matplotlib.pyplot
+import matplotlib.pyplot as plt
+
+# Create a bar plot
+plt.figure(figsize=(12, 6))
+plt.bar(dengue_casos_por_bairro_pandas['bairro'], dengue_casos_por_bairro_pandas['count'])
+
+# Add labels and title
+plt.xlabel("Bairro")
+plt.ylabel("Número de Casos de Dengue")
+plt.title("Top 10 Bairros com mais Casos de Dengue em Recife")
+
+# Rotate x-axis labels for better readability
+plt.xticks(rotation=45, ha="right")
+
+# Display the plot
+plt.tight_layout()
+plt.show()
+
+
+from pyspark.sql.functions import col
+
+def standardize_columns_for_combination(df, year_col_name, region_col_name):
+    renamed_df = df.withColumnRenamed(year_col_name, "nu_ano")\
+                   .withColumnRenamed(region_col_name, "id_regiona")
+    return renamed_df.select("nu_ano", "id_regiona")
+
+# Standardize column names for each DataFrame
+dengue_2024_standard = standardize_columns_for_combination(dengue_2024_bruto, "nu_ano", "id_regiona")
+dengue_2023_standard = standardize_columns_for_combination(dengue_2023_bruto, "nu_ano", "id_regiona")
+dengue_2022_standard = standardize_columns_for_combination(dengue_2022_bruto, "NU_ANO", "ID_REGIONA")
+dengue_2021_standard = standardize_columns_for_combination(dengue_2021_bruto, "NU_ANO", "ID_REGIONA")
+dengue_2020_standard = standardize_columns_for_combination(dengue_2020_bruto, "notificacao_ano", "id_regional")
+
+# Combine all standardized DataFrames
+dengue_combined = dengue_2024_standard.unionByName(dengue_2023_standard)\
+                     .unionByName(dengue_2022_standard)\
+                     .unionByName(dengue_2021_standard)\
+                     .unionByName(dengue_2020_standard)
+
+
+
+# Group by year and regional ID and count the number of cases
+dengue_cases_by_year_region = dengue_combined.groupBy("nu_ano", "id_regiona").count()
+
+# Show the schema and the first 5 rows of the aggregated DataFrame
+print("Aggregated DataFrame schema:")
+dengue_cases_by_year_region.printSchema()
+print("Aggregated DataFrame sample:")
+dengue_cases_by_year_region.show(5)
+
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+# -------------------------------
+# CONFIGURAÇÃO
+# -------------------------------
+FILES = [
+    "dengue-2020.csv",
+    "dengue-2021.csv",
+    "dengue-2022.csv",
+    "dengue-2023.csv",
+    "dengue-2024.csv",
+]
+
+OUTPUT = Path("analysis_outputs")
+OUTPUT.mkdir(exist_ok=True)
+
+# ----------------------------------------------------------
+# 1. CARREGAMENTO PERMISSIVO (corrige erros automaticamente)
+# ----------------------------------------------------------
+dfs = []
+
+for file in FILES:
+    try:
+        df = pd.read_csv(
+            file,
+            engine="python",
+            sep=None,            # autodetect
+            on_bad_lines="skip", # ignora linhas corrompidas
+            encoding="utf-8",
+        )
+
+        df["__source_file"] = file
+        year = int(file.replace("dengue-", "").replace(".csv", ""))
+        df["__year"] = year
+        dfs.append(df)
+    except Exception as e:
+        print(f"Erro lendo {file}: {e}")
+
+data = pd.concat(dfs, ignore_index=True)
+
+
+# -------------------------------
+# 2. Padronização do SEXO
+# -------------------------------
+sex_col = None
+for c in data.columns:
+    if "sexo" in c.lower() or "sex" in c.lower() or "genero" in c.lower():
+        sex_col = c
+        break
+
+def std_sex(x):
+    if pd.isna(x): return np.nan
+    s = str(x).strip().lower()
+    if s.startswith("f"): return "Female"
+    if s.startswith("m"): return "Male"
+    return np.nan
+
+data["sex_std"] = data[sex_col].apply(std_sex)
+data = data.dropna(subset=["sex_std"])
+
+
+# -------------------------------
+# 3. Padronização da DATA
+# -------------------------------
+date_col = None
+for c in data.columns:
+    if "dt" in c.lower() and ("not" in c.lower() or "data" in c.lower()):
+        date_col = c
+        break
+
+if date_col:
+    data[date_col] = pd.to_datetime(data[date_col], errors="coerce")
+    data["_month"] = data[date_col].dt.to_period("M")
+else:
+    data["_month"] = data["__year"].astype(str)
+
+
+# -------------------------------
+# 4. Coluna de IDADE
+# -------------------------------
+age_col = None
+for c in data.columns:
+    if c.lower() in ["idade", "age"]:
+        age_col = c
+        break
+
+if age_col:
+    data[age_col] = pd.to_numeric(data[age_col], errors="coerce")
+
+
+# -------------------------------
+# 5. Agregação por SEXO e ANO
+# -------------------------------
+agg_year_sex = (
+    data.groupby(["__year", "sex_std"])
+    .size()
+    .reset_index(name="cases")
+    .pivot(index="__year", columns="sex_std", values="cases")
+    .fillna(0)
+    .astype(int)
+)
+
+agg_year_sex.to_csv(OUTPUT / "cases_by_year_sex.csv")
+
+
+# -------------------------------
+# 6. Série temporal mensal
+# -------------------------------
+monthly = (
+    data.groupby(["_month", "sex_std"])
+    .size()
+    .reset_index(name="cases")
+    .pivot(index="_month", columns="sex_std", values="cases")
+    .fillna(0)
+)
+
+monthly.to_csv(OUTPUT / "cases_monthly_sex.csv")
+
+
+# -------------------------------
+# 7. Análise de IDADE
+# -------------------------------
+if age_col:
+    age_summary = data.groupby("sex_std")[age_col].describe()
+    age_summary.to_csv(OUTPUT / "age_summary.csv")
+    print("\nResumo de idades:")
+    print(age_summary)
+
+
+# -------------------------------
+# 8. VISUALIZAÇÕES
+# -------------------------------
+
+# ---- Gráfico 1: Série temporal mensal
+import numpy as np
+
+plt.figure(figsize=(12,5))
+
+# Criando posições numéricas para o eixo X
+x = np.arange(len(monthly))
+
+# deslocametos horizontais pequenos para evitar sobreposição
+offset = 0.3
+
+# Posições ajustadas para cada série
+x_female = x - offset
+x_male   = x + offset
+
+# Gráfico
+plt.plot(x_female, monthly["Female"], marker="o", label="Feminino")
+plt.plot(x_male, monthly["Male"], marker="o", label="Masculino")
+
+# Rótulos Feminino
+for xi, yi in zip(x_female, monthly["Female"]):
+    plt.text(xi,
+             yi + max(monthly["Female"])*0.02,
+             str(int(yi)),
+             ha="center",
+             fontsize=9)
+
+# Rótulos Masculino
+for xi, yi in zip(x_male, monthly["Male"]):
+    plt.text(xi,
+             yi + max(monthly["Male"])*0.02,
+             str(int(yi)),
+             ha="center",
+             fontsize=9)
+
+# Eixo X com labels horizontais
+plt.xticks(x, monthly.index.astype(str), rotation=0)
+
+plt.title("Casos Mensais de Dengue por Sexo")
+plt.ylabel("Casos")
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+
+
+
+# -------------------------------
+# 9. INSIGHTS GERAIS
+# -------------------------------
+female_total = agg_year_sex["Female"].sum()
+male_total = agg_year_sex["Male"].sum()
+total = female_total + male_total
+
+print("\n===== INSIGHTS =====")
+print(f"Total geral → {total}")
+print(f"Feminino → {female_total} ({female_total/total*100:.1f}%)")
+print(f"Masculino → {male_total} ({male_total/total*100:.1f}%)")
+
+top_year = (agg_year_sex["Female"] + agg_year_sex["Male"]).idxmax()
+print(f"Ano com mais casos → {top_year}")
+
+if age_col:
+    print("\nIdade média por sexo:")
+    print(data.groupby('sex_std')[age_col].mean())
+
+
+
+
+import pandas as pd
+import matplotlib.pyplot as plt
+
+data = {
+    'Comorbidade': ['Hipertensão', 'Diabetes', 'Renal', 'Autoimune', 'Hematológica'],
+    'Total na Comorbidade': [1829, 818, 183, 164, 110]
+}
+
+df_comorbidade = pd.DataFrame(data)
+comorbidades = df_comorbidade['Comorbidade']
+total_casos = df_comorbidade['Total na Comorbidade']
+
+plt.figure(figsize=(10, 6))
+
+# ---- NOVA PALETA DE CORES (moderna, viva e harmonizada) ----
+cores = ['#1F77B4', '#FF7F0E', '#2CA02C', '#D62728', '#9467BD']
+
+# Cria o gráfico de barras com as novas cores
+barras = plt.bar(comorbidades, total_casos, color=cores)
+
+# Rótulos de dados
+for bar in barras:
+    yval = bar.get_height()
+    plt.text(
+        bar.get_x() + bar.get_width() / 2,
+        yval + 20,
+        round(yval),
+        ha='center',
+        va='bottom',
+        fontsize=10,
+        fontweight='bold'
+    )
+
+# Título e layout
+plt.title('Total de Casos de Dengue com Comorbidade Registrada (2020-2024)', fontsize=14, pad=15)
+plt.xlabel('Comorbidade', fontsize=12)
+plt.ylabel('Número Total de Casos (F + M)', fontsize=12)
+plt.grid(axis='y', linestyle='--', alpha=0.6)
+plt.xticks(rotation=0)
+plt.tight_layout()
+plt.show()
