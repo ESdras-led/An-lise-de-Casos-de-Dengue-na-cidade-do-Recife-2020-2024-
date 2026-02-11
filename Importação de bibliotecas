@@ -1,1 +1,17 @@
 import pandas as pd from pyspark.sql import SparkSession from pyspark.sql.functions import col, count, avg
+
+!apt-get update -qq
+!apt-get install openjdk-11-jdk-headless -qq > /dev/null
+import os
+os.environ["JAVA_HOME"] = "/usr/lib/jvm/java-11-openjdk-amd64"
+os.environ["PATH"] += os.pathsep + os.path.join(os.environ["JAVA_HOME"], "bin")
+!pip install -q pyspark==3.5.1
+
+from pyspark.sql import SparkSession
+
+spark = SparkSession.builder.getOrCreate()
+
+!pip install plotly
+
+import plotly.express as px
+
